@@ -1,4 +1,4 @@
-"""核对详细设计中的 app-files 清单和拟改动的文件。仅读取文件。"""
+"""核对详细设计版本、子文档摘要和拟改动的文件。仅读取文件。"""
 
 import argparse
 import hashlib
@@ -9,33 +9,40 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 
-def read_file_list(document):
+SHA256_PATTERN = r"[0-9a-fA-F]{64}"
+FILE_LIST_NAMES = ("app-files", "app-design-files")
+
+
+def read_file_lists(document):
     """只识别独立代码块，忽略其他围栏代码块里展示的示例。"""
     fence = None
-    collecting = False
-    paths = None
+    section = None
+    lists = {}
     for line in document.splitlines():
         match = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", line)
         if fence is None:
             if match:
                 fence, info = match.groups()
-                collecting = fence == "```" and info.strip() == "app-files"
-                if collecting:
-                    if paths is not None:
-                        raise ValueError("设计中有多个 app-files 代码块。")
-                    paths = []
+                label = info.strip()
+                if label in FILE_LIST_NAMES:
+                    if label in lists:
+                        raise ValueError(f"设计中有多个 {label} 代码块。")
+                    section = label
+                    lists[label] = []
         elif (match and match[1][0] == fence[0] and len(match[1]) >= len(fence)
               and not match[2].strip()):
             fence = None
-            collecting = False
-        elif collecting:
-            paths.append(line)
+            section = None
+        elif section is not None:
+            lists[section].append(line)
 
-    if collecting:
-        raise ValueError("app-files 代码块缺少结束围栏。")
-    if not paths:
+    if section is not None:
+        raise ValueError(f"{section} 代码块缺少结束围栏。")
+    if not lists.get("app-files"):
         raise ValueError("设计中需要一个非空的 app-files 代码块。")
-    return paths
+    if "app-design-files" in lists and not lists["app-design-files"]:
+        raise ValueError("app-design-files 代码块需要列出至少一个子文档。")
+    return lists
 
 
 def project_file(root, name):
@@ -70,6 +77,30 @@ def project_file(root, name):
     return target
 
 
+def check_design_files(root, lines, design, allowed):
+    """核对独立送审的文件，要求每个文件存在且与记录的字节摘要一致。"""
+    seen = set()
+    for line in lines:
+        entry = re.fullmatch(rf"({SHA256_PATTERN})  (.+)", line)
+        if entry is None:
+            raise ValueError(f"子文档条目需要完整 SHA-256、两个空格和相对路径：{line!r}")
+        expected, name = entry.groups()
+        target = project_file(root, name)
+        if target == design:
+            raise ValueError("主设计文档不能列入自己的子文档清单。")
+        if target in seen:
+            raise ValueError(f"子文档清单中有重复路径：{name!r}")
+        if target in allowed:
+            raise ValueError(f"送审子文档不能同时列入实施文件清单：{name!r}")
+        seen.add(target)
+        try:
+            actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        except FileNotFoundError:
+            raise ValueError(f"送审子文档缺失：{name!r}") from None
+        if actual != expected.lower():
+            raise ValueError(f"送审子文档的 SHA-256 不一致：{name!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path, help="项目根目录")
@@ -80,7 +111,7 @@ def main():
     try:
         if args.file and args.approved_sha256 is None:
             raise ValueError("核对候选路径需要传入确认记录中的 --approved-sha256。")
-        if args.approved_sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", args.approved_sha256):
+        if args.approved_sha256 is not None and not re.fullmatch(SHA256_PATTERN, args.approved_sha256):
             raise ValueError("--approved-sha256 需要 64 位十六进制摘要。")
         root = args.root.resolve(strict=True)
         if not root.is_dir():
@@ -90,7 +121,8 @@ def main():
         digest = hashlib.sha256(content).hexdigest()
         if args.approved_sha256 is not None and digest != args.approved_sha256.lower():
             raise ValueError("当前设计与确认记录中的 SHA-256 不一致。")
-        names = read_file_list(content.decode("utf-8-sig"))
+        lists = read_file_lists(content.decode("utf-8-sig"))
+        names = lists["app-files"]
         allowed = set()
         for name in names:
             target = project_file(root, name)
@@ -99,6 +131,8 @@ def main():
             if target in allowed:
                 raise ValueError(f"清单中有重复路径：{name!r}")
             allowed.add(target)
+        design_files = lists.get("app-design-files", [])
+        check_design_files(root, design_files, design, allowed)
         for name in args.file:
             project_file(root, name)
             if name not in names:
@@ -107,6 +141,8 @@ def main():
         print(f"未通过：{error}", file=sys.stderr)
         return 1
     print(f"路径检查通过。清单共 {len(allowed)} 个文件，已核对 {len(args.file)} 个候选路径。")
+    if design_files:
+        print(f"已核对子文档：{len(design_files)} 个。")
     print(f"SHA-256 = {digest}")
     return 0
 
