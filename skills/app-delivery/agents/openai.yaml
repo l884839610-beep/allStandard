@@ -1,0 +1,4 @@
+interface:
+  display_name: "按阶段开发 App"
+  short_description: "按项目规则确认需求和详细设计，检查可改文件范围并逐项验收"
+  default_prompt: "使用 $app-delivery 按项目规则开发我的 App，先完成需求分析并提交确认。"
