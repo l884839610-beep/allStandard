@@ -106,21 +106,24 @@ def main():
     parser.add_argument("--root", required=True, type=Path, help="项目根目录")
     parser.add_argument("--design", required=True, help="设计文档的项目相对路径，使用 /")
     parser.add_argument("--file", action="append", default=[], help="待核对的相对路径，使用 /，可重复")
-    parser.add_argument("--approved-sha256", help="确认记录中的设计文件 SHA-256；核对候选路径时必填")
+    parser.add_argument(
+        "--design-sha256", "--approved-sha256",
+        help="阶段记录中的设计文件 SHA-256，核对候选路径时必填",
+    )
     args = parser.parse_args()
     try:
-        if args.file and args.approved_sha256 is None:
-            raise ValueError("核对候选路径需要传入确认记录中的 --approved-sha256。")
-        if args.approved_sha256 is not None and not re.fullmatch(SHA256_PATTERN, args.approved_sha256):
-            raise ValueError("--approved-sha256 需要 64 位十六进制摘要。")
+        if args.file and args.design_sha256 is None:
+            raise ValueError("核对候选路径需要传入阶段记录中的 --design-sha256。")
+        if args.design_sha256 is not None and not re.fullmatch(SHA256_PATTERN, args.design_sha256):
+            raise ValueError("--design-sha256 需要 64 位十六进制摘要。")
         root = args.root.resolve(strict=True)
         if not root.is_dir():
             raise ValueError("项目根路径必须是目录。")
         design = project_file(root, args.design)
         content = design.read_bytes()
         digest = hashlib.sha256(content).hexdigest()
-        if args.approved_sha256 is not None and digest != args.approved_sha256.lower():
-            raise ValueError("当前设计与确认记录中的 SHA-256 不一致。")
+        if args.design_sha256 is not None and digest != args.design_sha256.lower():
+            raise ValueError("当前设计与阶段记录中的 SHA-256 不一致。")
         lists = read_file_lists(content.decode("utf-8-sig"))
         names = lists["app-files"]
         allowed = set()

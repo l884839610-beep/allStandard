@@ -60,6 +60,15 @@ class DesignApprovalTest(unittest.TestCase):
         result = self.check("--approved-sha256", approval, "--file", SOURCE)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_stage_record_digest_uses_the_same_scope_and_version_checks(self):
+        design_digest = self.approve(self.document())
+        new_flag = ("--design-sha256", design_digest)
+        result = self.check(*new_flag, "--file", SOURCE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_rejected(self.check(*new_flag, "--file", "src/elsewhere.ts"), "未列入设计清单")
+        self.approve(self.document() + "\nChanged design")
+        self.assert_rejected(self.check(*new_flag, "--file", SOURCE), "当前设计")
+
     def test_approved_design_checks_all_children_and_the_candidate_path(self):
         approval = self.approve(self.document())
         result = self.check("--approved-sha256", approval, "--file", SOURCE)
